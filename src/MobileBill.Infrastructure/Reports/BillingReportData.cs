@@ -19,7 +19,8 @@ internal sealed record BillingReportData(
     decimal Difference,
     IReadOnlyList<ReportFilterValue>? Factories = null,
     IReadOnlyList<ReportFilterValue>? Categories = null,
-    IReadOnlyList<ReportFilterValue>? Sections = null)
+    IReadOnlyList<ReportFilterValue>? Sections = null,
+    IReadOnlyList<ReportEntry>? ZeroBillEntries = null)
 {
     public const string SystemGeneratedNotice = "This is a system generated report. No signature required.";
 
@@ -36,6 +37,8 @@ internal sealed record BillingReportData(
     public decimal BorneByCompany => Entries.Sum(entry => entry.Bill is { Responsibility: Responsibility.ByCompany } bill ? bill.CalculatedExcess : 0m);
     // The full bills of numbers with no holder (SIM Pool, or billed after disconnection): the cost of idle SIMs.
     public decimal SimPoolCost => Entries.Sum(entry => entry.Bill is { IsPooled: true } bill ? bill.ActualBill : 0m);
+    // Numbers with a 0.00 actual bill are not listed in the report (Excel, PDF or email); the summary gives their count.
+    public int ZeroBillCount => ZeroBillEntries?.Count ?? 0;
 
     public bool IsFiltered => Factories is { Count: > 0 } || Categories is { Count: > 0 } || Sections is { Count: > 0 };
 
@@ -141,9 +144,13 @@ internal sealed record BillingReportData(
                 + $"exported total {exportedActualBillTotal:0.00}, excluded total {excludedActualBillTotal:0.00}, "
                 + $"difference {difference:0.00}.");
 
+        // Every line counts in the reconciliation above, but numbers with a 0.00 bill are then left out of the listed rows
+        // (they add nothing to the totals). They are kept aside so the report can say how many there were.
+        var listed = entries.Where(entry => entry.ActualBill != 0m).ToList();
+        var zeroBills = entries.Where(entry => entry.ActualBill == 0m).ToList();
         var full = new BillingReportData(
             batch.Id, batch.BillingYear, batch.BillingMonth, batch.Provider.Name, batch.CorporateCode,
-            entries, batchCalculatedGrandTotal, exportedActualBillTotal, excludedActualBillTotal, difference);
+            listed, batchCalculatedGrandTotal, exportedActualBillTotal, excludedActualBillTotal, difference, ZeroBillEntries: zeroBills);
         var factories = Normalize(factoryCodes);
         var categories = Normalize(categoryCodes);
         var sections = Normalize(sectionCodes);
@@ -161,15 +168,15 @@ internal sealed record BillingReportData(
             .Where(item => sections.Contains(item.Code))
             .ToDictionaryAsync(item => item.Code, item => item.Name, cancellationToken);
 
-        var filtered = entries
-            .Where(entry => entry.Bill is { } bill
-                && (factories.Count == 0 || factories.Contains(bill.FactoryCode))
-                && (categories.Count == 0 || categories.Contains(bill.CategoryCode))
-                && (sections.Count == 0 || (bill.SectionCode is not null && sections.Contains(bill.SectionCode))))
-            .ToList();
+        bool Matches(ReportEntry entry) => entry.Bill is { } bill
+            && (factories.Count == 0 || factories.Contains(bill.FactoryCode))
+            && (categories.Count == 0 || categories.Contains(bill.CategoryCode))
+            && (sections.Count == 0 || (bill.SectionCode is not null && sections.Contains(bill.SectionCode)));
+        var filtered = listed.Where(Matches).ToList();
         return full with
         {
             Entries = filtered,
+            ZeroBillEntries = zeroBills.Where(Matches).ToList(),
             ExportedActualBillTotal = filtered.Sum(entry => entry.ActualBill),
             ExcludedActualBillTotal = 0m,
             Factories = Resolve("Factory", factories, factoryNames),

@@ -52,6 +52,39 @@ public sealed class ReportEmailProcessorTests
     }
 
     [Fact]
+    public async Task Numbers_with_a_zero_bill_are_left_out_and_a_rule_with_only_zero_bills_is_not_sent()
+    {
+        await using var db = CreateDb();
+        var (batchId, _, _) = await SeedAsync(db);
+        db.Add(new Factory { Code = "FC", Name = "Factory C" });
+        AddBill(db, batchId, "0771000008", "FA", "Factory A", "EX", "Executive", 0m, Responsibility.ByUser, 0m);
+        AddBill(db, batchId, "0771000009", "FC", "Factory C", "EX", "Executive", 0m, Responsibility.ByUser, 0m);
+        await db.SaveChangesAsync();
+        await QueueAsync(db, batchId, "FA", "");
+        await QueueAsync(db, batchId, "FC", "");
+        var sender = new RecordingSender();
+        var processor = Processor(db, sender, new TestClock());
+
+        await processor.ProcessNextAsync(default);
+        await processor.ProcessNextAsync(default);
+
+        // Factory A's email lists only its numbers with a bill and counts the zero-bill one.
+        var message = Assert.Single(sender.Sent);
+        using (var workbook = new XLWorkbook(new MemoryStream(message.Attachments![0].Content)))
+        {
+            var sheet = workbook.Worksheet("Monthly Bill Report");
+            Assert.Equal(["0771000001", "0771000002"], sheet.Table("MonthlyBillReportTable").DataRange!.Rows().Select(row => row.Cell(2).GetString()));
+            var label = sheet.CellsUsed().Single(cell => cell.GetString() == ClosedXmlBillingExcelReportService.ZeroBillLabel);
+            Assert.Equal(1, sheet.Cell(label.Address.RowNumber, 4).GetValue<int>());
+        }
+        Assert.Contains("2 (plus 1 with a zero bill, not listed)", message.HtmlBody);
+
+        // Factory C has only a zero bill, so its email is not sent.
+        var failed = await db.ReportEmailDeliveries.SingleAsync(x => x.FactoryCodes == "FC");
+        Assert.Equal((ReportEmailStatus.Failed, ReportEmailProcessor.AllZeroBillsReason), (failed.Status, failed.LastError));
+    }
+
+    [Fact]
     public async Task In_test_mode_the_report_goes_to_the_test_recipient_and_names_the_real_recipients()
     {
         await using var db = CreateDb();

@@ -20,6 +20,8 @@ public sealed class ReportEmailProcessor(MobileBillDbContext db, IBillingExcelRe
     IEmailSender sender, IOptions<EmailOptions> options, IClock clock, ILogger<ReportEmailProcessor> logger) : IReportEmailProcessor
 {
     private readonly EmailOptions settings = options.Value;
+    // Numbers with a 0.00 bill are not listed in the report, so a rule whose numbers all have one is not emailed.
+    public const string AllZeroBillsReason = "Every number in this rule has a zero bill.";
 
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
     {
@@ -77,7 +79,7 @@ public sealed class ReportEmailProcessor(MobileBillDbContext db, IBillingExcelRe
         var factories = EfReportDistributionService.Codes(delivery.FactoryCodes);
         var categories = EfReportDistributionService.Codes(delivery.CategoryCodes);
         var report = await BillingReportData.LoadAsync(db, delivery.BillBatchId, cancellationToken, factories, categories);
-        if (report.Entries.Count == 0) throw new ReportEmailException("No numbers match this rule in the batch.");
+        if (report.Entries.Count == 0) throw new ReportEmailException(report.ZeroBillCount > 0 ? AllZeroBillsReason : "No numbers match this rule in the batch.");
         var request = new BillingExcelReportRequest(delivery.BillBatchId, factories, categories);
         var excel = await excelReports.ExportAsync(request, cancellationToken);
         var pdf = await pdfReports.ExportAsync(request, cancellationToken);
@@ -93,7 +95,8 @@ public sealed class ReportEmailProcessor(MobileBillDbContext db, IBillingExcelRe
             ("Provider", report.ProviderName),
             ("Factories", report.FactoryLabel),
             ("Categories", report.CategoryLabel),
-            ("Numbers", report.Entries.Count.ToString("N0", CultureInfo.InvariantCulture)),
+            ("Numbers", report.Entries.Count.ToString("N0", CultureInfo.InvariantCulture)
+                + (report.ZeroBillCount > 0 ? $" (plus {report.ZeroBillCount.ToString("N0", CultureInfo.InvariantCulture)} with a zero bill, not listed)" : "")),
             ("Total bill", Money(report.ExportedActualBillTotal)),
             ("Deducted from employees (By User)", Money(report.DeductedFromEmployees)),
             ("Borne by company (By Company)", Money(report.BorneByCompany)),

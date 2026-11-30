@@ -21,6 +21,8 @@ public sealed class ClosedXmlBillingExcelReportService(MobileBillDbContext db, I
     // The summary amounts below the totals go in column D, beside their labels in columns A to C.
     private const int SummaryAmountColumn = NameColumn;
     private const double MaximumTextWidth = 50;
+    // The summary line counting the numbers left out of the report because their actual bill is 0.00.
+    public const string ZeroBillLabel = "Numbers with a zero bill (not listed)";
 
     public async Task<BillingExcelReportResult> ExportAsync(
         BillingExcelReportRequest request,
@@ -169,6 +171,15 @@ public sealed class ClosedXmlBillingExcelReportService(MobileBillDbContext db, I
         {
             lastSummaryRow++;
             WriteReconciliationRow(sheet, lastSummaryRow, "SIM Pool cost (numbers with no holder)", data.SimPoolCost);
+        }
+        if (data.ZeroBillCount > 0)
+        {
+            lastSummaryRow++;
+            sheet.Cell(lastSummaryRow, 1).Value = ZeroBillLabel;
+            var count = sheet.Cell(lastSummaryRow, SummaryAmountColumn);
+            count.Value = data.ZeroBillCount;
+            count.Style.NumberFormat.Format = "#,##0";
+            count.Style.Font.Bold = true;
         }
         sheet.Range(splitRow, 1, lastSummaryRow, 1).Style.Font.Bold = true;
 

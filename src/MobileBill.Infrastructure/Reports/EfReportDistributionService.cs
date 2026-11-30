@@ -74,11 +74,13 @@ public sealed class EfReportDistributionService(MobileBillDbContext db, ICurrent
         {
             var factories = Codes(rule.FactoryCodes);
             var categories = Codes(rule.CategoryCodes);
-            var count = factories.Count == 0 && categories.Count == 0
-                ? report.Entries.Count
-                : report.Entries.Count(entry => entry.Bill is { } bill && (factories.Count == 0 || factories.Contains(bill.FactoryCode)) && (categories.Count == 0 || categories.Contains(bill.CategoryCode)));
+            bool InRule(ReportEntry entry) => factories.Count == 0 && categories.Count == 0
+                || entry.Bill is { } bill && (factories.Count == 0 || factories.Contains(bill.FactoryCode)) && (categories.Count == 0 || categories.Contains(bill.CategoryCode));
+            // Numbers with a 0.00 bill are not listed in the report, so a rule with only those has nothing to send.
+            var count = report.Entries.Count(InRule);
+            var zeroBills = report.ZeroBillEntries?.Count(InRule) ?? 0;
             var recipients = ActiveRecipients(rule);
-            var reason = recipients.Count == 0 ? "No active recipients." : count == 0 ? "No numbers match this rule in the batch." : null;
+            var reason = recipients.Count == 0 ? "No active recipients." : count > 0 ? null : zeroBills > 0 ? ReportEmailProcessor.AllZeroBillsReason : "No numbers match this rule in the batch.";
             return new ReportEmailPreviewDto(rule.Id, rule.Name, Label(factories, names.Factories, "All factories"), Label(categories, names.Categories, "All categories"), recipients, count, reason is null, reason);
         }).ToList();
     }

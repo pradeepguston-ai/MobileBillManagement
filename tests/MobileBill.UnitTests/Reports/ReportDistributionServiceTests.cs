@@ -99,6 +99,26 @@ public sealed class ReportDistributionServiceTests
     }
 
     [Fact]
+    public async Task Preview_does_not_count_zero_bills_and_cannot_send_a_rule_that_has_only_zero_bills()
+    {
+        await using var db = CreateDb();
+        var (batchId, _, _) = await SeedAsync(db);
+        db.Add(new Factory { Code = "FC", Name = "Factory C" });
+        AddBill(db, batchId, "0771000008", "FA", "Factory A", "EX", "Executive", 0m, Responsibility.ByUser, 0m);
+        AddBill(db, batchId, "0771000009", "FC", "Factory C", "EX", "Executive", 0m, Responsibility.ByUser, 0m);
+        await db.SaveChangesAsync();
+        var service = Service(db);
+        await service.CreateRuleAsync(new SaveReportDistributionRuleRequest("A Factory A", ["FA"], [], null, ["fa@concord.lk"]), default);
+        await service.CreateRuleAsync(new SaveReportDistributionRuleRequest("B Factory C", ["FC"], [], null, ["fc@concord.lk"]), default);
+
+        var preview = await service.PreviewAsync(batchId, default);
+
+        Assert.Equal([2, 0], preview.Select(x => x.NumberCount));
+        Assert.Equal([true, false], preview.Select(x => x.CanSend));
+        Assert.Equal(ReportEmailProcessor.AllZeroBillsReason, preview[1].Reason);
+    }
+
+    [Fact]
     public async Task Preview_is_refused_for_a_batch_that_is_not_completed_or_locked()
     {
         await using var db = CreateDb();

@@ -165,16 +165,17 @@ public sealed class PdfBillingReportService(MobileBillDbContext db, IClock clock
 
     private static void AddSummary(Section section, BillingReportData data)
     {
-        var lines = new List<(string Label, decimal Amount)>();
+        var lines = new List<(string Label, string Value)>();
         if (data.ExcludedActualBillTotal > 0m)
         {
-            lines.Add(("Provider / Batch Total", data.BatchCalculatedGrandTotal));
-            lines.Add(("Less: Excluded Records", data.ExcludedActualBillTotal));
-            lines.Add(("Report Actual Bill Total", data.ExportedActualBillTotal));
+            lines.Add(("Provider / Batch Total", Money(data.BatchCalculatedGrandTotal)));
+            lines.Add(("Less: Excluded Records", Money(data.ExcludedActualBillTotal)));
+            lines.Add(("Report Actual Bill Total", Money(data.ExportedActualBillTotal)));
         }
-        lines.Add(("Deducted from Employees (By User)", data.DeductedFromEmployees));
-        lines.Add(("Borne by Company (By Company)", data.BorneByCompany));
-        if (data.SimPoolCost > 0m) lines.Add(("SIM Pool cost (numbers with no holder)", data.SimPoolCost));
+        lines.Add(("Deducted from Employees (By User)", Money(data.DeductedFromEmployees)));
+        lines.Add(("Borne by Company (By Company)", Money(data.BorneByCompany)));
+        if (data.SimPoolCost > 0m) lines.Add(("SIM Pool cost (numbers with no holder)", Money(data.SimPoolCost)));
+        if (data.ZeroBillCount > 0) lines.Add((ClosedXmlBillingExcelReportService.ZeroBillLabel, data.ZeroBillCount.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)));
 
         var spacer = section.AddParagraph();
         spacer.Format.SpaceAfter = Unit.FromPoint(6);
@@ -182,12 +183,12 @@ public sealed class PdfBillingReportService(MobileBillDbContext db, IClock clock
         table.TopPadding = table.BottomPadding = Unit.FromPoint(1.5);
         table.AddColumn(Unit.FromMillimeter(70));
         table.AddColumn(Unit.FromMillimeter(28));
-        foreach (var (label, amount) in lines)
+        foreach (var (label, text) in lines)
         {
             var row = table.AddRow();
             row.Format.Font.Bold = true;
             row.Cells[0].AddParagraph(label);
-            var value = row.Cells[1].AddParagraph(Money(amount));
+            var value = row.Cells[1].AddParagraph(text);
             value.Format.Alignment = ParagraphAlignment.Right;
         }
     }

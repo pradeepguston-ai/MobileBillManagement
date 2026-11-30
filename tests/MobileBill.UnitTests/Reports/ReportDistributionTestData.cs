@@ -29,7 +29,7 @@ internal static class ReportDistributionTestData
         return (batch.Id, hr, finance);
     }
 
-    private static void AddBill(MobileBillDbContext db, Guid batchId, string mobile, string factoryCode, string factory, string categoryCode, string category, decimal actualBill, Responsibility responsibility, decimal deduction)
+    public static void AddBill(MobileBillDbContext db, Guid batchId, string mobile, string factoryCode, string factory, string categoryCode, string category, decimal actualBill, Responsibility responsibility, decimal deduction)
     {
         var line = new BillLine { BillBatchId = batchId, MobileNumber = mobile, RawText = mobile, PageNumber = 1, ExtractionStatus = BillLineExtractionStatus.Extracted, TotalDueAmount = actualBill };
         db.Add(line);

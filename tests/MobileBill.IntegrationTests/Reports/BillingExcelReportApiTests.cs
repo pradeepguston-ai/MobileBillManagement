@@ -582,6 +582,43 @@ public sealed class BillingExcelReportApiTests
         Assert.True(sheet.Cell(10, 3).IsEmpty());
     }
 
+    [Fact]
+    public async Task Excel_and_pdf_reports_leave_out_numbers_with_a_zero_bill_and_say_how_many()
+    {
+        using var fixture = new ReportApiFixture();
+        var rows = new[]
+        {
+            ValidRow("761499100", actualBill: 100m),
+            ValidRow("761499101", actualBill: 0m, finalDeduction: 0m),
+            ValidRow("761499102", actualBill: 0m, finalDeduction: 0m) with { Factory = "Factory B" },
+        };
+        var batchId = await fixture.SeedAsync(BillBatchStatus.Completed, rows, 100m);
+
+        foreach (var (query, zeroBills) in new[] { ("", 2), ("?factoryCode=FAC", 1) })
+        {
+            var excel = await fixture.Client.GetAsync($"/api/reports/billing/{batchId}/excel{query}");
+            Assert.Equal(HttpStatusCode.OK, excel.StatusCode);
+            using (var workbook = new XLWorkbook(await excel.Content.ReadAsStreamAsync()))
+            {
+                var sheet = workbook.Worksheet("Monthly Bill Report");
+                var table = sheet.Table("MonthlyBillReportTable");
+                Assert.Equal(["761499100"], table.DataRange!.Rows().Select(row => row.Cell(2).GetString()));
+                Assert.Equal(100m, sheet.Cell(table.RangeAddress.LastAddress.RowNumber + 1, 13).GetValue<decimal>());
+                var label = sheet.CellsUsed().Single(cell => cell.GetString() == "Numbers with a zero bill (not listed)");
+                Assert.Equal(zeroBills, sheet.Cell(label.Address.RowNumber, 4).GetValue<int>());
+            }
+
+            var pdf = await fixture.Client.GetAsync($"/api/reports/billing/{batchId}/pdf{query}");
+            Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+            using var document = UglyToad.PdfPig.PdfDocument.Open(await pdf.Content.ReadAsByteArrayAsync());
+            var text = string.Join(" ", document.GetPages().SelectMany(page => page.GetWords()).Select(word => word.Text));
+            Assert.Contains("761499100", text);
+            Assert.DoesNotContain("761499101", text);
+            Assert.DoesNotContain("761499102", text);
+            Assert.Contains($"Numbers with a zero bill (not listed) {zeroBills}", text);
+        }
+    }
+
     // The web app is on another origin: the browser only lets it read the file name if Content-Disposition is exposed.
     [Theory]
     [InlineData("excel")]
