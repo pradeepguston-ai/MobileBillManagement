@@ -14,10 +14,7 @@ COPY src/ src/
 RUN dotnet publish src/MobileBill.Api/MobileBill.Api.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
-# The PDF report needs real fonts; the Linux base image has none. Liberation Sans matches Arial's widths.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-liberation \
-    && rm -rf /var/lib/apt/lists/*
+# No apt-get here: the PDF report's fonts (Liberation Sans) are built into the API, so the image needs nothing from the Ubuntu package servers.
 WORKDIR /app
 COPY --from=build /app .
 # Folder for uploaded bill PDFs; mounted as a volume by docker-compose. Owned by the non-root app user.

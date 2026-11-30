@@ -120,4 +120,5 @@ so the sign-in limit is shared by all users.
 | Pages load but every screen shows errors | API cannot reach SQL Server: check host, port, firewall and the SQL login |
 | "413 Request Entity Too Large" on upload | PDF over 25 MB (nginx) or 20 MB (API) |
 | Refreshing a page gives 404 | `nginx.conf` not used: rebuild the `web` image |
-| PDF report text looks wrong | Fonts missing: rebuild the `api` image (it installs `fonts-liberation`) |
+| PDF report text looks wrong | The fonts are built into the API (`src/MobileBill.Infrastructure/Reports/Fonts`); rebuild the `api` image from an up-to-date checkout |
+| Build fails at `dotnet restore` with 403 or connection errors | The server cannot reach nuget.org: allow it through the firewall or proxy |

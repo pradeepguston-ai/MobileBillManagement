@@ -285,7 +285,8 @@ public sealed class PdfBillingReportService(MobileBillDbContext db, IClock clock
     }
 }
 
-// PDFsharp needs fonts it can read. Windows uses the installed fonts; elsewhere the common Linux system fonts are used.
+// PDFsharp needs fonts it can read. Windows uses the installed fonts; elsewhere (the Docker image) the Liberation Sans fonts
+// built into this assembly are used, so the server needs no font packages. Liberation Sans has the same widths as Arial.
 internal static class ReportFonts
 {
     private static readonly object Gate = new();
@@ -298,31 +299,22 @@ internal static class ReportFonts
             if (configured) return;
             configured = true;
             if (OperatingSystem.IsWindows()) GlobalFontSettings.UseWindowsFontsUnderWindows = true;
-            else GlobalFontSettings.FontResolver = new SystemFontResolver();
+            else GlobalFontSettings.FontResolver = new EmbeddedFontResolver();
         }
     }
 
-    private sealed class SystemFontResolver : IFontResolver
+    internal sealed class EmbeddedFontResolver : IFontResolver
     {
-        private static readonly string[] Directories = ["/usr/share/fonts", "/usr/local/share/fonts", "/Library/Fonts", "/System/Library/Fonts"];
-        private static readonly string[] Regular = ["LiberationSans-Regular.ttf", "DejaVuSans.ttf", "Arial.ttf"];
-        private static readonly string[] Bold = ["LiberationSans-Bold.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf"];
-        private static readonly string[] Italic = ["LiberationSans-Italic.ttf", "DejaVuSans-Oblique.ttf", "Arial Italic.ttf"];
-        private static readonly string[] BoldItalic = ["LiberationSans-BoldItalic.ttf", "DejaVuSans-BoldOblique.ttf", "Arial Bold Italic.ttf"];
-
         public FontResolverInfo? ResolveTypeface(string familyName, bool bold, bool italic) =>
-            new(bold ? (italic ? "bolditalic" : "bold") : (italic ? "italic" : "regular"));
+            new(bold ? (italic ? "LiberationSans-BoldItalic" : "LiberationSans-Bold") : (italic ? "LiberationSans-Italic" : "LiberationSans-Regular"));
 
         public byte[]? GetFont(string faceName)
         {
-            var candidates = faceName switch { "bolditalic" => BoldItalic, "bold" => Bold, "italic" => Italic, _ => Regular };
-            foreach (var directory in Directories.Where(Directory.Exists))
-                foreach (var name in candidates)
-                {
-                    var path = Directory.EnumerateFiles(directory, name, SearchOption.AllDirectories).FirstOrDefault();
-                    if (path is not null) return File.ReadAllBytes(path);
-                }
-            throw new InvalidOperationException("No usable system font was found for the PDF report. Install the Liberation Sans or DejaVu Sans fonts.");
+            using var stream = typeof(ReportFonts).Assembly.GetManifestResourceStream($"MobileBill.Fonts.{faceName}.ttf")
+                ?? throw new InvalidOperationException($"The built-in PDF font {faceName} is missing from the build.");
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return copy.ToArray();
         }
     }
 }

@@ -21,6 +21,11 @@
     <PackageReference Include="UglyToad.PdfPig" Version="1.7.0-custom-5" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Liberation Sans (SIL Open Font License, see Reports/Fonts/LICENSE-LiberationFonts.txt), built in so the PDF report needs no system fonts. -->
+    <EmbeddedResource Include="Reports\Fonts\*.ttf" LogicalName="MobileBill.Fonts.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
