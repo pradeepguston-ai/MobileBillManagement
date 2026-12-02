@@ -17,10 +17,10 @@ public sealed class OpenRouterOptions
     public string? ApiKey { get; set; }
     // Free models come and go on OpenRouter; when one is withdrawn the assistant reports it, and these settings
     // (or OpenRouter__Model / OpenRouter__FallbackModel) are changed to models listed with tool support.
-    public string Model { get; set; } = "nvidia/nemotron-3-ultra-550b-a55b:free";
+    public string Model { get; set; } = "nvidia/nemotron-3.5-super-vl:free";
     // Used by OpenRouter when the main model is busy, rate limited or unavailable; from another provider so both are
     // unlikely to fail together. Empty for none.
-    public string? FallbackModel { get; set; } = "google/gemma-4-31b-it:free";
+    public string? FallbackModel { get; set; } = "baidu/ernie-5.5-flash-preview:free";
     public int MaxTokens { get; set; } = 1500;
     public int TimeoutSeconds { get; set; } = 90;
 }
@@ -85,10 +85,10 @@ public sealed class OpenRouterChatModelClient(HttpClient http, IOptions<OpenRout
             using var _ = document;
             var error = document?.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("error", out var found) ? found : (JsonElement?)null;
             if (error is { } withdrawnError && WithdrawnModelId(withdrawnError) is { } withdrawn) throw new WithdrawnModelException(withdrawn.Length == 0 ? null : withdrawn);
-            if (!response.IsSuccessStatusCode) throw Failure(response.StatusCode);
-            if (document is null) throw Failure(HttpStatusCode.BadGateway);
+            if (!response.IsSuccessStatusCode) throw Failure(response.StatusCode, error);
+            if (document is null) throw Failure(HttpStatusCode.BadGateway, null);
             // OpenRouter can report a provider error inside a 200 response.
-            if (error is { } providerError) throw Failure(StatusOf(providerError));
+            if (error is { } providerError) throw Failure(StatusOf(providerError), providerError);
             return Parse(document.RootElement);
         }
     }
@@ -165,10 +165,13 @@ public sealed class OpenRouterChatModelClient(HttpClient http, IOptions<OpenRout
     private static HttpStatusCode StatusOf(JsonElement error) =>
         error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number ? (HttpStatusCode)code.GetInt32() : HttpStatusCode.BadGateway;
 
-    private AssistantUnavailableException Failure(HttpStatusCode status)
+    private AssistantUnavailableException Failure(HttpStatusCode status, JsonElement? error)
     {
-        // The response body can echo the request, so only the status is logged.
-        logger.LogWarning("OpenRouter returned {Status}.", (int)status);
+        // The whole response body can echo the request, so only the status and OpenRouter's short error message are logged.
+        var reason = error is { ValueKind: JsonValueKind.Object } found && found.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+            ? message.GetString() ?? string.Empty : string.Empty;
+        if (reason.Length > 300) reason = reason[..300];
+        logger.LogWarning("OpenRouter returned {Status}: {Reason}", (int)status, reason.Length == 0 ? "(no message)" : reason);
         return new AssistantUnavailableException(status switch
         {
             HttpStatusCode.TooManyRequests => "The free AI model is busy or today's free limit has been used. Try again in a minute.",
