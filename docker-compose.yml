@@ -26,6 +26,9 @@ services:
       BillStorage__MaximumFileSizeBytes: "20971520"
       # AI assistant (OpenRouter). Leave OPENROUTER_API_KEY empty to hide the assistant.
       OpenRouter__ApiKey: ${OPENROUTER_API_KEY:-}
+      # Free models are withdrawn from time to time; set new ones in .env (models listed with tool support) and run docker compose up -d.
+      OpenRouter__Model: ${OPENROUTER_MODEL:-nvidia/nemotron-3-ultra-550b-a55b:free}
+      OpenRouter__FallbackModel: ${OPENROUTER_FALLBACK_MODEL:-google/gemma-4-31b-it:free}
       # Approval emails (Microsoft Graph). Off unless EMAIL_ENABLED is true and the three credentials are set.
       Email__Enabled: ${EMAIL_ENABLED:-false}
       Email__TenantId: ${EMAIL_TENANT_ID:-}

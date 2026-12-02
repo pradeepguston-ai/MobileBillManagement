@@ -67,6 +67,33 @@ public sealed class OpenRouterChatModelClientTests
     }
 
     [Fact]
+    public async Task A_withdrawn_fallback_model_does_not_stop_the_assistant_the_main_model_is_asked_alone()
+    {
+        var handler = new FakeHandler(
+            (HttpStatusCode.BadRequest, """{ "error": { "message": "backup:free is not a valid model ID", "code": 400 } }"""),
+            (HttpStatusCode.OK, """{ "choices": [ { "message": { "role": "assistant", "content": "Hello" } } ] }"""));
+
+        var result = await Client(handler).CompleteAsync([ChatModelMessage.User("Hi")], [], default);
+
+        Assert.Equal("Hello", result.Content);
+        Assert.Equal(2, handler.Bodies.Count);
+        using var retry = JsonDocument.Parse(handler.Bodies[1]);
+        Assert.Equal("main:free", retry.RootElement.GetProperty("model").GetString());
+        Assert.False(retry.RootElement.TryGetProperty("models", out _));
+    }
+
+    [Fact]
+    public async Task A_withdrawn_main_model_is_reported_as_no_longer_offered_without_retrying()
+    {
+        var handler = new FakeHandler((HttpStatusCode.BadRequest, """{ "error": { "message": "main:free is not a valid model ID", "code": 400 } }"""));
+
+        var failure = await Assert.ThrowsAsync<AssistantUnavailableException>(() => Client(handler).CompleteAsync([ChatModelMessage.User("Hi")], [], default));
+
+        Assert.Contains("no longer offered", failure.Message);
+        Assert.Single(handler.Bodies);
+    }
+
+    [Fact]
     public async Task Without_a_key_it_is_not_configured_and_sends_nothing()
     {
         var handler = new FakeHandler(HttpStatusCode.OK, "{}");
@@ -80,15 +107,21 @@ public sealed class OpenRouterChatModelClientTests
     private static OpenRouterChatModelClient Client(FakeHandler handler, string? key = "test-key", string fallback = "backup:free") =>
         new(new HttpClient(handler), Options.Create(new OpenRouterOptions { ApiKey = key, Model = "main:free", FallbackModel = fallback }), NullLogger<OpenRouterChatModelClient>.Instance);
 
-    private sealed class FakeHandler(HttpStatusCode status, string response) : HttpMessageHandler
+    // Answers each request with the next response in turn (the last one repeats).
+    private sealed class FakeHandler(params (HttpStatusCode Status, string Response)[] responses) : HttpMessageHandler
     {
+        public FakeHandler(HttpStatusCode status, string response) : this((status, response)) { }
+
         public HttpRequestMessage? Request { get; private set; }
         public string? Body { get; private set; }
+        public List<string> Bodies { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Request = request;
             Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            if (Body is not null) Bodies.Add(Body);
+            var (status, response) = responses[Math.Min(Bodies.Count, responses.Length) - 1];
             return new HttpResponseMessage(status) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
         }
     }

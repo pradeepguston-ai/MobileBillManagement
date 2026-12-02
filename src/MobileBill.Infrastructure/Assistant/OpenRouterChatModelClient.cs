@@ -20,7 +20,7 @@ public sealed class OpenRouterOptions
     public string Model { get; set; } = "nvidia/nemotron-3-ultra-550b-a55b:free";
     // Used by OpenRouter when the main model is busy, rate limited or unavailable; from another provider so both are
     // unlikely to fail together. Empty for none.
-    public string? FallbackModel { get; set; } = "poolside/laguna-s-2.1:free";
+    public string? FallbackModel { get; set; } = "google/gemma-4-31b-it:free";
     public int MaxTokens { get; set; } = 1500;
     public int TimeoutSeconds { get; set; } = 90;
 }
@@ -36,9 +36,31 @@ public sealed class OpenRouterChatModelClient(HttpClient http, IOptions<OpenRout
     {
         if (!IsConfigured) throw new AssistantUnavailableException("The assistant is not set up yet. Ask an administrator to add the OpenRouter API key.");
 
+        try
+        {
+            return await SendAsync(BuildBody(messages, tools, withFallback: true), cancellationToken);
+        }
+        catch (WithdrawnModelException withdrawn) when (withdrawn.ModelId is { } id && string.Equals(id, settings.FallbackModel?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            // OpenRouter rejects the whole request when any listed model has been withdrawn. A withdrawn fallback should not
+            // stop the assistant, so ask the main model alone.
+            logger.LogWarning("The OpenRouter fallback model {Model} is no longer offered; asking the main model only. Change OpenRouter:FallbackModel.", id);
+            return await SendAsync(BuildBody(messages, tools, withFallback: false), cancellationToken);
+        }
+        catch (WithdrawnModelException withdrawn)
+        {
+            logger.LogWarning("The OpenRouter model {Model} is no longer offered. Change OpenRouter:Model.", withdrawn.ModelId ?? "(unknown)");
+            throw new AssistantUnavailableException(ModelWithdrawnMessage);
+        }
+    }
+
+    private const string ModelWithdrawnMessage = "The AI model set for the assistant is no longer offered. Ask an administrator to choose another free model in the OpenRouter settings.";
+
+    private async Task<ChatModelResult> SendAsync(Dictionary<string, object?> body, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(settings.BaseUrl), "chat/completions"))
         {
-            Content = JsonContent.Create(BuildBody(messages, tools)),
+            Content = JsonContent.Create(body),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey);
         request.Headers.Add("X-Title", "Mobile Bill Management");
@@ -57,18 +79,21 @@ public sealed class OpenRouterChatModelClient(HttpClient http, IOptions<OpenRout
         using (response)
         {
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!response.IsSuccessStatusCode) throw Failure(response.StatusCode);
-            JsonDocument document;
+            JsonDocument? document;
             try { document = JsonDocument.Parse(text); }
-            catch (JsonException) { throw Failure(HttpStatusCode.BadGateway); }
+            catch (JsonException) { document = null; }
             using var _ = document;
+            var error = document?.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("error", out var found) ? found : (JsonElement?)null;
+            if (error is { } withdrawnError && WithdrawnModelId(withdrawnError) is { } withdrawn) throw new WithdrawnModelException(withdrawn.Length == 0 ? null : withdrawn);
+            if (!response.IsSuccessStatusCode) throw Failure(response.StatusCode);
+            if (document is null) throw Failure(HttpStatusCode.BadGateway);
             // OpenRouter can report a provider error inside a 200 response.
-            if (document.RootElement.TryGetProperty("error", out var error)) throw Failure(StatusOf(error));
+            if (error is { } providerError) throw Failure(StatusOf(providerError));
             return Parse(document.RootElement);
         }
     }
 
-    private Dictionary<string, object?> BuildBody(IReadOnlyList<ChatModelMessage> messages, IReadOnlyList<ChatToolDefinition> tools)
+    private Dictionary<string, object?> BuildBody(IReadOnlyList<ChatModelMessage> messages, IReadOnlyList<ChatToolDefinition> tools, bool withFallback)
     {
         var body = new Dictionary<string, object?>
         {
@@ -79,8 +104,8 @@ public sealed class OpenRouterChatModelClient(HttpClient http, IOptions<OpenRout
             ["reasoning"] = new { exclude = true },
         };
         // With a fallback, OpenRouter tries the models in order.
-        if (string.IsNullOrWhiteSpace(settings.FallbackModel)) body["model"] = settings.Model;
-        else body["models"] = new[] { settings.Model, settings.FallbackModel };
+        if (!withFallback || string.IsNullOrWhiteSpace(settings.FallbackModel)) body["model"] = settings.Model.Trim();
+        else body["models"] = new[] { settings.Model.Trim(), settings.FallbackModel.Trim() };
         if (tools.Count > 0)
             body["tools"] = tools.Select(tool => new { type = "function", function = new { name = tool.Name, description = tool.Description, parameters = tool.Parameters } }).ToList();
         return body;
@@ -119,6 +144,24 @@ public sealed class OpenRouterChatModelClient(HttpClient http, IOptions<OpenRout
         return new ChatModelResult(content, calls);
     }
 
+    // OpenRouter answers 400 "<model> is not a valid model ID" for a model it no longer offers. Returns the model ID
+    // ("" when it cannot be read), or null for any other error.
+    private static string? WithdrawnModelId(JsonElement error)
+    {
+        if (error.ValueKind != JsonValueKind.Object || !error.TryGetProperty("message", out var messageElement) || messageElement.ValueKind != JsonValueKind.String) return null;
+        var message = messageElement.GetString() ?? string.Empty;
+        const string Marker = " is not a valid model ID";
+        var at = message.IndexOf(Marker, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return null;
+        var id = message[..at].Trim();
+        return id.Contains(' ') ? string.Empty : id;
+    }
+
+    private sealed class WithdrawnModelException(string? modelId) : Exception
+    {
+        public string? ModelId { get; } = modelId;
+    }
+
     private static HttpStatusCode StatusOf(JsonElement error) =>
         error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number ? (HttpStatusCode)code.GetInt32() : HttpStatusCode.BadGateway;
 
@@ -131,7 +174,7 @@ public sealed class OpenRouterChatModelClient(HttpClient http, IOptions<OpenRout
             HttpStatusCode.TooManyRequests => "The free AI model is busy or today's free limit has been used. Try again in a minute.",
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "The assistant's OpenRouter API key was not accepted. Ask an administrator to check it.",
             HttpStatusCode.PaymentRequired => "The OpenRouter account has run out of credit for this model.",
-            HttpStatusCode.NotFound => "The AI model set for the assistant is no longer offered. Ask an administrator to choose another free model in the OpenRouter settings.",
+            HttpStatusCode.NotFound => ModelWithdrawnMessage,
             _ => "The AI service could not answer just now. Try again shortly.",
         });
     }
