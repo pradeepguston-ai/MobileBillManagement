@@ -22,6 +22,10 @@ export async function getAllReviewRows(batchId: string, query: Record<string, st
   }
   return { items, pageNumber: 1, pageSize: items.length, totalCount: first.totalCount, totalPages: 1 }
 }
+// Totals of every row matching the filters, worked out on the server (decimal) for the table's TOTAL row.
+// deductedFromEmployees: Final Deduction of rows that are not By Company; borneByCompany: Calculated Excess of By Company rows.
+export type ReviewTotals = { count: number; batchCount: number; creditLimit: number; monthlyRental: number; actualBill: number; variance: number; calculatedExcess: number; deductedFromEmployees: number; borneByCompany: number; unassessedCount: number }
+export async function getReviewTotals(batchId: string, query: Record<string, string>) { return apiFetch<ReviewTotals>(`/api/bill-batches/${batchId}/review/totals?${new URLSearchParams(query)}`) }
 export async function getReviewDetail(batchId: string, rowId: string) { return apiFetch<ReviewDetail>(`/api/bill-batches/${batchId}/review/rows/${rowId}`) }
 export type BillTrendScope = 'ThisNumber' | 'Employee' | 'AllHolders'
 export type BillTrendPoint = { billingYear: number; billingMonth: number; actualBill: number; entitlement: number; calculatedExcess: number; finalDeduction: number; vas: number; responsibility: string | null; isOverLimit: boolean; isPreliminary: boolean; isCurrent: boolean; numbers: number; holderEpf: string; holderName: string; isOtherHolder: boolean }

@@ -1,11 +1,11 @@
-import { Alert, Box, Button, Card, CardContent, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, FormControl, FormControlLabel, InputLabel, ListItemText, MenuItem, Paper, Select, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, Card, CardContent, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, FormControl, FormControlLabel, InputLabel, ListItemText, MenuItem, Select, Stack, Table, TableBody, TableCell, TableFooter, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material'
 import DownloadIcon from '@mui/icons-material/Download'
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router-dom'
 
 import type { ReportFilters, ReportFormat } from '../../../api/billingApi'
-import { assessMonthlyBill, bulkAssessMonthlyBills, type AssessmentRequest, type BulkAssessmentResult, type ReviewDetail, type ReviewRow, type ReviewSummary } from '../../../api/billReviewApi'
+import { assessMonthlyBill, bulkAssessMonthlyBills, type AssessmentRequest, type BulkAssessmentResult, type ReviewDetail, type ReviewRow, type ReviewSummary, type ReviewTotals } from '../../../api/billReviewApi'
 import type { WorkflowCapabilities } from '../../../api/billWorkflowApi'
 import type { PagedResponse } from '../../../api/types'
 import { workflowStageLabel } from '../../../billing/workflowPresentation'
@@ -46,8 +46,9 @@ export function ReviewKpis({ summary }: { summary: ReviewSummary }) {
 }
 
 // onExcessOnlyChange: told when Numbers with Deduction is switched on or off, so the page can sort by the deduction.
-// The report variant (Monthly Bill Report > Open Report) has no Exception filter and spreads the fields evenly across the row.
-// deductionAction is shown at the right of the Deduction Range box (the report's deduction Excel download).
+// One card: the filter fields spread evenly across the top row, then a divider and the Deduction Range row.
+// The report variant (Monthly Bill Report > Open Report) has no Exception filter and lets several categories be ticked.
+// deductionAction is shown at the right end of the Deduction Range row (the report's deduction Excel download).
 export function ReviewFilters({ filters, options, onChange, onExcessOnlyChange, variant = 'review', deductionAction }: { filters: Record<string, string>; options: { factories: MasterOption[]; departments: MasterOption[]; sections?: MasterOption[]; categories: MasterOption[] }; onChange: (key: string, value: string) => void; onExcessOnlyChange?: (excessOnly: boolean) => void; variant?: 'review' | 'report'; deductionAction?: ReactNode }) {
   // Sections narrow to the chosen department.
   const sections = (options.sections ?? []).filter(section => !filters.departmentCode || section.departmentCode === filters.departmentCode)
@@ -57,38 +58,53 @@ export function ReviewFilters({ filters, options, onChange, onExcessOnlyChange, 
   const excessOnly = filters.calculatedExcessMin === excessOnlyMinimum && !filters.calculatedExcessMax
   const toggleExcessOnly = () => { onChange('calculatedExcessMin', excessOnly ? '' : excessOnlyMinimum); onChange('calculatedExcessMax', ''); onExcessOnlyChange?.(!excessOnly) }
   const report = variant === 'report'
-  const fields = <>
-    <TextField size="small" fullWidth={report} label="Search mobile / EPF / employee / calling name" value={filters.search ?? ''} onChange={event => onChange('search', event.target.value)} />
-    <MasterFilter label="Factory" fullWidth={report} value={filters.factoryCode ?? ''} onChange={value => onChange('factoryCode', value)} options={options.factories} />
-    <MasterFilter label="Department" fullWidth={report} value={filters.departmentCode ?? ''} onChange={value => { onChange('departmentCode', value); onChange('sectionCode', '') }} options={options.departments} />
-    <MasterFilter label="Section" fullWidth={report} value={filters.sectionCode ?? ''} onChange={value => onChange('sectionCode', value)} options={sections} />
-    {report
-      ? <MasterMultiFilter label="Category" value={filters.categoryCode ?? ''} onChange={value => onChange('categoryCode', value)} options={options.categories} />
-      : <MasterFilter label="Category" value={filters.categoryCode ?? ''} onChange={value => onChange('categoryCode', value)} options={options.categories} />}
-    <FilterSelect label="Responsibility" fullWidth={report} value={filters.responsibility ?? ''} onChange={value => onChange('responsibility', value)} options={[['', 'All responsibilities'], ['Unassessed', 'Unassigned'], ['ByUser', 'By User'], ['ByCompany', 'By Company']]} />
-    {!report && <FilterSelect label="Exception" value={filters.exception ?? 'All'} onChange={value => onChange('exception', value)} options={[['All', 'All exceptions'], ['HasException', 'Has exception'], ['NoException', 'No exception']]} />}
-  </>
-  return <Stack spacing={1.5}>
-    <FilterBar activeCount={activeCount} onClear={clear}>
-      {report ? <Box sx={{ flex: 1, minWidth: 0, width: '100%', display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', md: 'repeat(3, minmax(0, 1fr))', lg: 'minmax(0, 1.6fr) repeat(5, minmax(0, 1fr))' } }}>{fields}</Box> : fields}
-    </FilterBar>
-    <Paper variant="outlined" sx={{ p: 2 }}>
-      <Stack spacing={1}>
-        <Typography variant="subtitle2" color="text.secondary">Deduction Range</Typography>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-          <TextField size="small" label="Min Deduction" type="number" value={filters.calculatedExcessMin ?? ''} onChange={event => onChange('calculatedExcessMin', event.target.value)} sx={{ width: 170 }} slotProps={{ htmlInput: { min: 0, step: '0.01' } }} />
-          <TextField size="small" label="Max Deduction" type="number" value={filters.calculatedExcessMax ?? ''} onChange={event => onChange('calculatedExcessMax', event.target.value)} sx={{ width: 170 }} slotProps={{ htmlInput: { min: 0, step: '0.01' } }} />
-          <Button variant={excessOnly ? 'contained' : 'outlined'} aria-pressed={excessOnly} onClick={toggleExcessOnly} sx={{ alignSelf: { sm: 'center' } }}>{excessOnly ? 'Showing Numbers with Deduction' : 'Numbers with Deduction'}</Button>
-          {deductionAction && <Box sx={{ ml: { sm: 'auto !important' }, alignSelf: { sm: 'center' } }}>{deductionAction}</Box>}
-        </Stack>
-      </Stack>
-    </Paper>
+  // The search box is a little wider than the drop-downs; the rest share the row equally.
+  const others = report ? 5 : 6
+  const grid = { flex: 1, minWidth: 0, width: '100%', display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', md: `repeat(${report ? 3 : 4}, minmax(0, 1fr))`, lg: `minmax(0, 1.6fr) repeat(${others}, minmax(0, 1fr))` } }
+  const deductionRange = <Stack direction={{ xs: 'column', md: 'row' }} useFlexGap sx={{ gap: 1.5, flexWrap: 'wrap', alignItems: { md: 'center' } }}>
+    <Typography variant="subtitle2" sx={{ fontWeight: 600, whiteSpace: 'nowrap', minWidth: { md: 120 } }}>Deduction Range</Typography>
+    <TextField size="small" label="Min Deduction" type="number" value={filters.calculatedExcessMin ?? ''} onChange={event => onChange('calculatedExcessMin', event.target.value)} sx={{ width: { xs: '100%', md: 170 } }} slotProps={{ htmlInput: { min: 0, step: '0.01' } }} />
+    <TextField size="small" label="Max Deduction" type="number" value={filters.calculatedExcessMax ?? ''} onChange={event => onChange('calculatedExcessMax', event.target.value)} sx={{ width: { xs: '100%', md: 170 } }} slotProps={{ htmlInput: { min: 0, step: '0.01' } }} />
+    <Button variant={excessOnly ? 'contained' : 'outlined'} aria-pressed={excessOnly} onClick={toggleExcessOnly} sx={{ whiteSpace: 'nowrap' }}>{excessOnly ? 'Showing Numbers with Deduction' : 'Numbers with Deduction'}</Button>
+    {deductionAction && <Box sx={{ ml: { md: 'auto' } }}>{deductionAction}</Box>}
   </Stack>
+  return <FilterBar activeCount={activeCount} onClear={clear} footer={deductionRange}>
+    <Box sx={grid}>
+      <TextField size="small" fullWidth label="Search mobile / EPF / employee / calling name" value={filters.search ?? ''} onChange={event => onChange('search', event.target.value)} />
+      <MasterFilter label="Factory" fullWidth value={filters.factoryCode ?? ''} onChange={value => onChange('factoryCode', value)} options={options.factories} />
+      <MasterFilter label="Department" fullWidth value={filters.departmentCode ?? ''} onChange={value => { onChange('departmentCode', value); onChange('sectionCode', '') }} options={options.departments} />
+      <MasterFilter label="Section" fullWidth value={filters.sectionCode ?? ''} onChange={value => onChange('sectionCode', value)} options={sections} />
+      {report
+        ? <MasterMultiFilter label="Category" value={filters.categoryCode ?? ''} onChange={value => onChange('categoryCode', value)} options={options.categories} />
+        : <MasterFilter label="Category" fullWidth value={filters.categoryCode ?? ''} onChange={value => onChange('categoryCode', value)} options={options.categories} />}
+      <FilterSelect label="Responsibility" fullWidth value={filters.responsibility ?? ''} onChange={value => onChange('responsibility', value)} options={[['', 'All responsibilities'], ['Unassessed', 'Unassigned'], ['ByUser', 'By User'], ['ByCompany', 'By Company']]} />
+      {!report && <FilterSelect label="Exception" fullWidth value={filters.exception ?? 'All'} onChange={value => onChange('exception', value)} options={[['All', 'All exceptions'], ['HasException', 'Has exception'], ['NoException', 'No exception']]} />}
+    </Box>
+  </FilterBar>
 }
 
-export function ReviewTable({ rows, loading, sort, direction, selectable, selectedIds, allOnPageSelected, onToggleRow, onToggleAllOnPage, onSort, onOpen }: { rows?: PagedResponse<ReviewRow>; loading: boolean; sort: string; direction: string; selectable: boolean; selectedIds: Set<string>; allOnPageSelected: boolean; onToggleRow: (id: string) => void; onToggleAllOnPage: () => void; onSort: (column: ReviewColumn) => void; onOpen: (row: ReviewRow) => void }) {
+export function ReviewTable({ rows, totals, loading, sort, direction, selectable, selectedIds, allOnPageSelected, onToggleRow, onToggleAllOnPage, onSort, onOpen }: { rows?: PagedResponse<ReviewRow>; totals?: ReviewTotals; loading: boolean; sort: string; direction: string; selectable: boolean; selectedIds: Set<string>; allOnPageSelected: boolean; onToggleRow: (id: string) => void; onToggleAllOnPage: () => void; onSort: (column: ReviewColumn) => void; onOpen: (row: ReviewRow) => void }) {
   const someOnPageSelected = !allOnPageSelected && (rows?.items.some(row => selectedIds.has(row.id)) ?? false)
-  return <Box aria-label="Monthly bill rows scroll area" sx={{ maxWidth: '100%', overflow: 'auto', maxHeight: 'calc(100vh - 220px)', minHeight: 240, border: 1, borderColor: 'divider', borderRadius: 2, opacity: loading ? 0.5 : 1, pointerEvents: loading ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={loading}><Table stickyHeader size="small" aria-label="Monthly bill review rows" sx={{ minWidth: 1900 }}><TableHead><TableRow><TableCell padding="checkbox"><Checkbox slotProps={{ input: { 'aria-label': 'Select all rows' } }} checked={allOnPageSelected} indeterminate={someOnPageSelected} disabled={!selectable || !rows?.items.length} onChange={onToggleAllOnPage} /></TableCell>{reviewColumns.map(column => <SortableHeaderCell key={column.key} label={column.label} sortable={Boolean(column.sortKey)} active={sort === column.sortKey} direction={direction === 'asc' ? 'asc' : 'desc'} onClick={() => onSort(column)} />)}</TableRow></TableHead><TableBody>{rows?.items.map(row => <ReviewTableRow key={row.id} row={row} selected={selectedIds.has(row.id)} selectable={selectable} onToggle={() => onToggleRow(row.id)} onOpen={() => onOpen(row)} />)}{!loading && rows?.items.length === 0 && <TableEmptyRow colSpan={reviewColumns.length + 1} message="No monthly bill rows match the selected filters." />}</TableBody></Table></Box>
+  return <Box aria-label="Monthly bill rows scroll area" sx={{ maxWidth: '100%', overflow: 'auto', maxHeight: 'calc(100vh - 220px)', minHeight: 240, border: 1, borderColor: 'divider', borderRadius: 2, opacity: loading ? 0.5 : 1, pointerEvents: loading ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={loading}><Table stickyHeader size="small" aria-label="Monthly bill review rows" sx={{ minWidth: 1900 }}><TableHead><TableRow><TableCell padding="checkbox"><Checkbox slotProps={{ input: { 'aria-label': 'Select all rows' } }} checked={allOnPageSelected} indeterminate={someOnPageSelected} disabled={!selectable || !rows?.items.length} onChange={onToggleAllOnPage} /></TableCell>{reviewColumns.map(column => <SortableHeaderCell key={column.key} label={column.label} sortable={Boolean(column.sortKey)} active={sort === column.sortKey} direction={direction === 'asc' ? 'asc' : 'desc'} onClick={() => onSort(column)} />)}</TableRow></TableHead><TableBody>{rows?.items.map(row => <ReviewTableRow key={row.id} row={row} selected={selectedIds.has(row.id)} selectable={selectable} onToggle={() => onToggleRow(row.id)} onOpen={() => onOpen(row)} />)}{!loading && rows?.items.length === 0 && <TableEmptyRow colSpan={reviewColumns.length + 1} message="No monthly bill rows match the selected filters." />}</TableBody>{totals && totals.count > 0 && <ReviewTotalsRow totals={totals} />}</Table></Box>
+}
+
+// The TOTAL row, pinned to the bottom of the scroll area. The server adds up every row matching the filters; the cells
+// sit under their columns, and Final Deduction is split the way the rows show it (employee deduction, then the company's share).
+const totalColumns: Partial<Record<ReviewColumn['key'], keyof ReviewTotals>> = { creditLimit: 'creditLimit', monthlyRental: 'monthlyRental', actualBill: 'actualBill', variance: 'variance', calculatedExcess: 'calculatedExcess' }
+function ReviewTotalsRow({ totals }: { totals: ReviewTotals }) {
+  const firstTotal = reviewColumns.findIndex(column => column.key === 'creditLimit')
+  const cell = { position: 'sticky', bottom: 0, zIndex: 2, bgcolor: 'background.paper', borderTop: 2, borderTopColor: 'divider', borderBottom: 0, color: 'text.primary', fontSize: '0.875rem', fontWeight: 700, whiteSpace: 'nowrap' } as const
+  const scope = totals.count === totals.batchCount ? `All ${totals.count.toLocaleString()} numbers` : `${totals.count.toLocaleString()} of ${totals.batchCount.toLocaleString()} numbers`
+  return <TableFooter><TableRow aria-label="Totals of the filtered rows">
+    <TableCell colSpan={firstTotal + 1} sx={cell}>TOTAL <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>{scope}</Typography></TableCell>
+    {reviewColumns.slice(firstTotal).map(column => {
+      const key = totalColumns[column.key]
+      if (key) return <TableCell key={column.key} sx={{ ...cell, ...(column.key === 'calculatedExcess' && totals.calculatedExcess > 0 ? { color: 'warning.main' } : {}) }}>{formatCurrency(totals[key])}</TableCell>
+      if (column.key === 'responsibility') return <TableCell key={column.key} sx={cell}>{totals.unassessedCount > 0 && <Typography component="span" variant="body2" color="warning.main" sx={{ fontWeight: 600 }}>{totals.unassessedCount.toLocaleString()} Unassessed</Typography>}</TableCell>
+      if (column.key === 'finalDeduction') return <TableCell key={column.key} sx={cell}>{formatCurrency(totals.deductedFromEmployees)}{totals.borneByCompany > 0 && <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>+ {formatCurrency(totals.borneByCompany)} (Company)</Typography>}</TableCell>
+      return <TableCell key={column.key} sx={cell} />
+    })}
+  </TableRow></TableFooter>
 }
 
 // Long designations are cut at a fixed width with "…"; hovering shows the full text.
@@ -249,13 +265,19 @@ export function ReportCard({ summary, period, downloading, onDownload }: { summa
   const [sectionCodes, setSectionCodes] = useState<string[]>([])
   const [includeVas, setIncludeVas] = useState(false)
   const filters: ReportFilters = { factoryCodes, categoryCodes, sectionCodes, includeVas }
-  return <Card variant="outlined"><CardContent><Stack spacing={1} sx={{ alignItems: 'flex-start' }}><Typography variant="h6">Monthly Bill Report</Typography><SectionValues values={{ 'Billing Period': period, 'Account Count': String(summary.totalAccounts), 'Actual Bill Total': formatCurrency(summary.totalActualBill), 'Final Deduction Total': formatCurrency(summary.totalFinalDeduction), 'Batch Status': summary.batchStatus }} /><Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, alignItems: 'center' }}><ReportFactorySelect value={factoryCodes} onChange={setFactoryCodes} disabled={downloading} /><ReportCategorySelect value={categoryCodes} onChange={setCategoryCodes} disabled={downloading} /><ReportSectionSelect value={sectionCodes} onChange={setSectionCodes} disabled={downloading} /><FormControlLabel control={<Checkbox checked={includeVas} disabled={downloading} onChange={event => setIncludeVas(event.target.checked)} />} label="Include VAS sheet (Excel)" /><Button variant="contained" startIcon={<DownloadIcon />} disabled={downloading} onClick={() => onDownload('excel', filters)}>{downloading ? 'Downloading…' : 'Download Excel Report'}</Button><Button variant="outlined" startIcon={<PictureAsPdfIcon />} disabled={downloading} onClick={() => onDownload('pdf', filters)}>Download PDF Report</Button></Stack></Stack></CardContent></Card>
+  return <Card variant="outlined"><CardContent><Stack spacing={1} sx={{ alignItems: 'flex-start' }}><Typography variant="h6">Monthly Bill Report</Typography><InlineValues values={{ 'Billing Period': period, 'Account Count': String(summary.totalAccounts), 'Actual Bill Total': formatCurrency(summary.totalActualBill), 'Final Deduction Total': formatCurrency(summary.totalFinalDeduction), 'Batch Status': summary.batchStatus }} /><Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, alignItems: 'center' }}><ReportFactorySelect value={factoryCodes} onChange={setFactoryCodes} disabled={downloading} /><ReportCategorySelect value={categoryCodes} onChange={setCategoryCodes} disabled={downloading} /><ReportSectionSelect value={sectionCodes} onChange={setSectionCodes} disabled={downloading} /><FormControlLabel control={<Checkbox checked={includeVas} disabled={downloading} onChange={event => setIncludeVas(event.target.checked)} />} label="Include VAS sheet (Excel)" /><Button variant="contained" startIcon={<DownloadIcon />} disabled={downloading} onClick={() => onDownload('excel', filters)}>{downloading ? 'Downloading…' : 'Download Excel Report'}</Button><Button variant="outlined" startIcon={<PictureAsPdfIcon />} disabled={downloading} onClick={() => onDownload('pdf', filters)}>Download PDF Report</Button></Stack></Stack></CardContent></Card>
 }
 
 export function ApprovalHistorySection({ summary }: { summary: ReviewSummary }) { return <Card variant="outlined"><CardContent><Typography variant="h6" sx={{ mb: 1 }}>Approval History</Typography><ApprovalTimeline history={summary.approvalHistory ?? []} /></CardContent></Card> }
 
 function Section({ title, children }: { title: string; children: ReactNode }) { return <Box><Typography variant="subtitle1">{title}</Typography>{children}</Box> }
 function SectionValues({ values }: { values: Record<string, string | undefined> }) { return <>{Object.entries(values).map(([key, value]) => <Typography key={key} variant="body2" sx={{ whiteSpace: 'pre-line' }}><strong>{key}:</strong> {value ?? '—'}</Typography>)}</> }
+// The same label: value pairs in one line, separated by vertical lines; they wrap onto more lines on narrow screens.
+function InlineValues({ values }: { values: Record<string, string | undefined> }) {
+  return <Stack direction="row" useFlexGap divider={<Divider orientation="vertical" flexItem />} sx={{ flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, alignItems: 'center', pb: 2 }}>
+    {Object.entries(values).map(([key, value]) => <Typography key={key} variant="body2" sx={{ whiteSpace: 'nowrap' }}><strong>{key}:</strong> {value ?? '—'}</Typography>)}
+  </Stack>
+}
 function TextTimeline({ entries, empty }: { entries: string[]; empty: string }) { return entries.length === 0 ? <Typography color="text.secondary">{empty}</Typography> : <AuditTimeline entries={entries} /> }
 function displayResponsibility(value?: string) { return value === 'ByUser' ? 'By User' : value === 'ByCompany' ? 'By Company' : 'Unassessed' }
 function FilterSelect({ label, value, onChange, options, fullWidth = false }: { label: string; value: string; onChange: (value: string) => void; options: SelectOption[]; fullWidth?: boolean }) { const labelId = `review-filter-${label.toLowerCase().replaceAll(' ', '-')}`; return <FormControl size="small" fullWidth={fullWidth} sx={{ minWidth: fullWidth ? 0 : 170 }}><InputLabel id={labelId}>{label}</InputLabel><Select labelId={labelId} label={label} value={value} onChange={event => onChange(event.target.value)}>{options.map(([optionValue, optionLabel]) => <MenuItem key={optionValue || 'all'} value={optionValue}>{optionLabel}</MenuItem>)}</Select></FormControl> }

@@ -46,6 +46,22 @@ public sealed class EfBillBatchReviewQueryService(MobileBillDbContext db) : IBil
         return new PagedResult<BillReviewRowDto>(items, page, size, count);
     }
 
+    // Totals over every row the filters match (not just one page), added up as decimal. Only the amount columns are read,
+    // so even a whole batch is a small query.
+    public async Task<BillReviewTotalsDto> GetTotalsAsync(Guid batchId, BillReviewRowsRequest request, CancellationToken token)
+    {
+        if (!await db.BillBatches.AnyAsync(x => x.Id == batchId, token)) throw new BillBatchNotFoundException(batchId);
+        var batchBills = db.MonthlyBills.AsNoTracking().Where(x => x.BillLine.BillBatchId == batchId);
+        var rows = await Filter(db, batchBills, request)
+            .Select(x => new { x.CreditLimit, x.MonthlyRental, x.ActualBill, x.Variance, x.CalculatedExcess, x.FinalDeduction, x.Responsibility })
+            .ToListAsync(token);
+        var byCompany = rows.Where(x => x.Responsibility == Responsibility.ByCompany).ToList();
+        return new BillReviewTotalsDto(rows.Count, await batchBills.CountAsync(token),
+            rows.Sum(x => x.CreditLimit), rows.Sum(x => x.MonthlyRental), rows.Sum(x => x.ActualBill), rows.Sum(x => x.Variance), rows.Sum(x => x.CalculatedExcess),
+            rows.Where(x => x.Responsibility != Responsibility.ByCompany).Sum(x => x.FinalDeduction), byCompany.Sum(x => x.CalculatedExcess),
+            rows.Count(x => x.Responsibility is null));
+    }
+
     // The Monthly Bill Review filters (everything except sorting and paging). The deduction report uses the same rules,
     // so its download matches what the screen shows.
     internal static IQueryable<MonthlyBill> Filter(MobileBillDbContext db, IQueryable<MonthlyBill> query, BillReviewRowsRequest request)

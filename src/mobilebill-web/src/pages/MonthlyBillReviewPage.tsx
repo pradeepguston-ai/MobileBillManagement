@@ -4,7 +4,7 @@ import { useCanPrepareBilling } from '../auth/AuthContext'
 import { useParams } from 'react-router-dom'
 
 import { downloadReportAs, type ReportFilters, type ReportFormat } from '../api/billingApi'
-import { getAllReviewRows, getReviewDetail, getReviewSummary, type ReviewDetail, type ReviewRow, type ReviewSummary } from '../api/billReviewApi'
+import { getAllReviewRows, getReviewDetail, getReviewSummary, getReviewTotals, type ReviewDetail, type ReviewRow, type ReviewSummary, type ReviewTotals } from '../api/billReviewApi'
 import { decideWorkflow, getWorkflowCapabilities, lockBatch, submitForItReview, type WorkflowCapabilities } from '../api/billWorkflowApi'
 import { listMasterData } from '../api/masterDataApi'
 import type { PagedResponse } from '../api/types'
@@ -21,6 +21,7 @@ export function MonthlyBillReviewPage() {
   const { batchId = '' } = useParams()
   const [summary, setSummary] = useState<ReviewSummary>()
   const [rows, setRows] = useState<PagedResponse<ReviewRow>>()
+  const [totals, setTotals] = useState<ReviewTotals>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
   const [sort, setSort] = useState('mobileNumber')
@@ -51,8 +52,8 @@ export function MonthlyBillReviewPage() {
     if (!batchId) return
     try {
       setError(undefined)
-      const [nextSummary, nextRows] = await Promise.all([getReviewSummary(batchId), getAllReviewRows(batchId, query)])
-      setSummary(nextSummary); setRows(nextRows)
+      const [nextSummary, nextRows, nextTotals] = await Promise.all([getReviewSummary(batchId), getAllReviewRows(batchId, query), getReviewTotals(batchId, query)])
+      setSummary(nextSummary); setRows(nextRows); setTotals(nextTotals)
     } catch (reason) { setError(message(reason, 'Unable to load bill review.')) }
     finally { setLoading(false) }
   }, [batchId, query])
@@ -133,7 +134,7 @@ export function MonthlyBillReviewPage() {
     {error && <ErrorState message={error} />}
     {loading && !rows && <LoadingState label="Loading review…" />}
     <BulkAssignBar selectedCount={selectedIds.size} matchingCount={rows?.totalCount ?? 0} selectable={canBulkAssign} onSelectAllMatching={selectAllMatching} onClear={clearSelection} onAssign={() => setBulkDialogOpen(true)} />
-    <ReviewTable rows={rows} loading={loading} sort={sort} direction={direction} selectable={canBulkAssign} selectedIds={selectedIds} allOnPageSelected={allOnPageSelected} onToggleRow={toggleRow} onToggleAllOnPage={toggleAllOnPage} onSort={toggleSort} onOpen={row => void openDetail(row)} />
+    <ReviewTable rows={rows} totals={totals} loading={loading} sort={sort} direction={direction} selectable={canBulkAssign} selectedIds={selectedIds} allOnPageSelected={allOnPageSelected} onToggleRow={toggleRow} onToggleAllOnPage={toggleAllOnPage} onSort={toggleSort} onOpen={row => void openDetail(row)} />
     <BillDetailDrawer batchId={batchId} canAssess={canAssess} detail={detail} batchStatus={summary?.batchStatus} onClose={() => setDetail(undefined)} onSaved={() => detail ? refreshAfterAssessment(detail.row.id) : Promise.resolve()} />
     <WorkflowActionDialog state={workflowDialog} comment={workflowComment} remark={approvalRemark} error={workflowDialogError} saving={workflowSaving} onComment={setWorkflowComment} onRemark={setApprovalRemark} onCancel={() => setWorkflowDialog(undefined)} onConfirm={() => void runWorkflow()} />
     <WorkflowErrorDialog failure={workflowFailure} exceptionReviewPath={`/billing/${batchId}/exceptions`} onShowUnassigned={() => updateFilter('responsibility', 'Unassessed')} onClose={() => setWorkflowFailure(undefined)} />

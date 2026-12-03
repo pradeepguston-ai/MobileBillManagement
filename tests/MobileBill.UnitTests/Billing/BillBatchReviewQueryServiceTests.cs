@@ -164,6 +164,56 @@ public sealed class BillBatchReviewQueryServiceTests
     }
 
     [Fact]
+    public async Task Totals_add_up_every_row_matching_the_filters_and_split_the_final_deduction_by_responsibility()
+    {
+        await using var db = CreateDb();
+        var seed = await SeedAsync(db); // FAC, 100 + 25, bill 125, no excess, unassessed
+        AddBill(db, seed.Batch, "FAC", 1000m, 700m, 2302.83m, Responsibility.ByUser, 602.83m);
+        AddBill(db, seed.Batch, "FAC", 0m, 700m, 1544.98m, Responsibility.ByCompany, 0m);
+        AddBill(db, seed.Batch, "OTH", 500m, 700m, 9999.99m, Responsibility.ByUser, 8799.99m);
+        await db.SaveChangesAsync();
+        var service = new EfBillBatchReviewQueryService(db);
+
+        var factory = await service.GetTotalsAsync(seed.Batch.Id, new BillReviewRowsRequest(FactoryCode: "FAC", PageSize: 1), default);
+
+        // Paging does not limit the totals; only the filters do.
+        Assert.Equal((3, 4), (factory.Count, factory.BatchCount));
+        Assert.Equal((1100m, 1425m, 3972.81m), (factory.CreditLimit, factory.MonthlyRental, factory.ActualBill));
+        Assert.Equal((-1447.81m, 1447.81m), (factory.Variance, factory.CalculatedExcess));
+        // By User rows give the employee deduction; By Company rows give the excess the company bears.
+        Assert.Equal((602.83m, 844.98m, 1), (factory.DeductedFromEmployees, factory.BorneByCompany, factory.UnassessedCount));
+
+        var withExcess = await service.GetTotalsAsync(seed.Batch.Id, new BillReviewRowsRequest(FactoryCode: "FAC", CalculatedExcessMin: 0.01m), default);
+        Assert.Equal((2, 3847.81m, 0), (withExcess.Count, withExcess.ActualBill, withExcess.UnassessedCount));
+
+        var none = await service.GetTotalsAsync(seed.Batch.Id, new BillReviewRowsRequest(FactoryCode: "NONE"), default);
+        Assert.Equal((0, 4, 0m, 0m), (none.Count, none.BatchCount, none.ActualBill, none.DeductedFromEmployees));
+    }
+
+    [Fact]
+    public async Task Totals_reject_an_unknown_batch()
+    {
+        await using var db = CreateDb();
+        await Assert.ThrowsAsync<BillBatchNotFoundException>(() => new EfBillBatchReviewQueryService(db).GetTotalsAsync(Guid.NewGuid(), new BillReviewRowsRequest(), default));
+    }
+
+    // Variance and Calculated Excess follow the calculation rules: limit + rental - bill, and max(0, bill - limit - rental).
+    private static void AddBill(MobileBillDbContext db, BillBatch batch, string factory, decimal creditLimit, decimal rental, decimal actualBill, Responsibility responsibility, decimal finalDeduction)
+    {
+        var line = new BillLine { BillBatchId = batch.Id, BillBatch = batch, MobileNumber = $"77{Random.Shared.Next(1000000, 9999999)}", PageNumber = 1, RawText = "row", ExtractionStatus = BillLineExtractionStatus.Extracted, TotalDueAmount = actualBill };
+        var variance = creditLimit + rental - actualBill;
+        db.AddRange(line, new MonthlyBill
+        {
+            EmployeeId = Guid.NewGuid(), MobileAccountId = Guid.NewGuid(), BillLineId = line.Id, BillLine = line,
+            EmployeeEpfSnapshot = "EPF-X", EmployeeNameSnapshot = "Employee", MobileNumberSnapshot = line.MobileNumber,
+            CategoryCodeSnapshot = "CAT", CategoryNameSnapshot = "Category", DesignationCodeSnapshot = "DES", DesignationNameSnapshot = "Designation", FactoryCodeSnapshot = factory, FactoryNameSnapshot = factory, DepartmentCodeSnapshot = "DEP", DepartmentNameSnapshot = "Department",
+            EntitlementEffectiveFromSnapshot = new DateOnly(2026, 8, 1),
+            CreditLimit = creditLimit, MonthlyRental = rental, ActualBill = actualBill, Variance = variance, CalculatedExcess = Math.Max(0m, -variance),
+            Responsibility = responsibility, FinalDeduction = finalDeduction, AssessedAt = DateTimeOffset.UnixEpoch,
+        });
+    }
+
+    [Fact]
     public async Task Rows_reject_a_calculated_excess_range_where_min_exceeds_max()
     {
         await using var db = CreateDb();

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link as RouterLink, useParams } from 'react-router-dom'
 
 import { downloadDeductionReport } from '../api/billingApi'
-import { getAllReviewRows, getReviewDetail, getReviewSummary, type ReviewDetail, type ReviewRow, type ReviewSummary } from '../api/billReviewApi'
+import { getAllReviewRows, getReviewDetail, getReviewSummary, getReviewTotals, type ReviewDetail, type ReviewRow, type ReviewSummary, type ReviewTotals } from '../api/billReviewApi'
 import { listMasterData } from '../api/masterDataApi'
 import type { PagedResponse } from '../api/types'
 import { billingPeriod, canDownloadReport } from '../billing/billingRoutes'
@@ -23,6 +23,7 @@ export function MonthlyBillReportViewPage() {
   const { batchId = '' } = useParams()
   const [summary, setSummary] = useState<ReviewSummary>()
   const [rows, setRows] = useState<PagedResponse<ReviewRow>>()
+  const [totals, setTotals] = useState<ReviewTotals>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
   const [sort, setSort] = useState('mobileNumber')
@@ -36,7 +37,11 @@ export function MonthlyBillReportViewPage() {
 
   const load = useCallback(async () => {
     if (!batchId) return
-    try { setError(undefined); setRows(await getAllReviewRows(batchId, query)) }
+    try {
+      setError(undefined)
+      const [nextRows, nextTotals] = await Promise.all([getAllReviewRows(batchId, query), getReviewTotals(batchId, query)])
+      setRows(nextRows); setTotals(nextTotals)
+    }
     catch (reason) { setError(message(reason, 'Unable to load the report.')) }
     finally { setLoading(false) }
   }, [batchId, query])
@@ -66,7 +71,7 @@ export function MonthlyBillReportViewPage() {
     <ReviewFilters variant="report" filters={filters} options={options} onChange={updateFilter} onExcessOnlyChange={sortByDeduction} deductionAction={deductionButton} />
     {error && <ErrorState message={error} />}
     {loading && !rows && <LoadingState label="Loading report…" />}
-    <ReviewTable rows={rows} loading={loading} sort={sort} direction={direction} selectable={false} selectedIds={noSelection} allOnPageSelected={false} onToggleRow={() => undefined} onToggleAllOnPage={() => undefined} onSort={toggleSort} onOpen={row => void openDetail(row)} />
+    <ReviewTable rows={rows} totals={totals} loading={loading} sort={sort} direction={direction} selectable={false} selectedIds={noSelection} allOnPageSelected={false} onToggleRow={() => undefined} onToggleAllOnPage={() => undefined} onSort={toggleSort} onOpen={row => void openDetail(row)} />
     <BillDetailDrawer batchId={batchId} canAssess={false} detail={detail} batchStatus={summary?.batchStatus} onClose={() => setDetail(undefined)} onSaved={() => Promise.resolve()} />
   </Stack>
 }

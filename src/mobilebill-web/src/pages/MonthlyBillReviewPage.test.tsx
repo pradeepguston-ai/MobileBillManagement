@@ -16,7 +16,7 @@ function renderPage() {
   return render(<MemoryRouter initialEntries={['/billing/batch-1/review']}><Routes><Route path="/billing/:batchId/review" element={<MonthlyBillReviewPage />} /></Routes></MemoryRouter>)
 }
 
-function mockReview(options: { rows?: Array<Record<string, unknown>>; status?: string; detailAfterSave?: { row: Record<string, unknown>; [key: string]: unknown }; assessmentError?: { status: number; detail: string }; totalPages?: number; unresolvedExceptionCount?: number; pageTwoGate?: Promise<void>; bulkResult?: { successCount: number; failureCount: number; items: Array<{ monthlyBillId: string; success: boolean; error: string | null }> } } = {}) {
+function mockReview(options: { totals?: Record<string, unknown>; rows?: Array<Record<string, unknown>>; status?: string; detailAfterSave?: { row: Record<string, unknown>; [key: string]: unknown }; assessmentError?: { status: number; detail: string }; totalPages?: number; unresolvedExceptionCount?: number; pageTwoGate?: Promise<void>; bulkResult?: { successCount: number; failureCount: number; items: Array<{ monthlyBillId: string; success: boolean; error: string | null }> } } = {}) {
   let saved = false
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
     const url = String(input)
@@ -29,6 +29,7 @@ function mockReview(options: { rows?: Array<Record<string, unknown>>; status?: s
       saved = true
       return json({ monthlyBillId: 'bill-1', responsibility: 'ByUser', actualBill: 150, availableEntitlement: 110, variance: -40, calculatedExcess: 40, finalDeduction: 40, assessedAt: '2026-09-09T05:00:00Z', assessedBy: 'dev-user', deductionOverrideAmount: null, deductionOverrideReason: null, deductionOverrideBy: null, deductionOverrideAt: null })
     }
+    if (url.includes('/totals?')) return json(options.totals ?? { count: 0, batchCount: 1, creditLimit: 0, monthlyRental: 0, actualBill: 0, variance: 0, calculatedExcess: 0, deductedFromEmployees: 0, borneByCompany: 0, unassessedCount: 0 })
     if (url.includes('/rows/bill-1/trend')) return json(trend)
     if (url.includes('/rows/bill-1')) return json(saved && options.detailAfterSave ? options.detailAfterSave : detail)
     if (url.includes('/rows?')) {
@@ -57,6 +58,26 @@ describe('MonthlyBillReviewPage', () => {
     expect(screen.getAllByText('Unassessed').length).toBeGreaterThan(0)
     // The review screen keeps the Exception filter that the report view leaves out.
     expect(screen.getByRole('combobox', { name: 'Exception' })).toBeTruthy()
+  })
+
+  it('shows a TOTAL row worked out by the server for the filtered rows, with the final deduction split by responsibility', async () => {
+    const totals = { count: 3, batchCount: 862, creditLimit: 2500, monthlyRental: 2100, actualBill: 14302.83, variance: -9702.83, calculatedExcess: 9702.83, deductedFromEmployees: 1102.83, borneByCompany: 8600, unassessedCount: 1 }
+    const fetchMock = mockReview({ totals }); renderPage()
+
+    const footer = await screen.findByRole('row', { name: 'Totals of the filtered rows' })
+    for (const text of ['TOTAL', '3 of 862 numbers', 'LKR 2,500.00', 'LKR 2,100.00', 'LKR 14,302.83', '-LKR 9,702.83', 'LKR 9,702.83', '1 Unassessed', 'LKR 1,102.83', '+ LKR 8,600.00 (Company)'])
+      expect(within(footer).getAllByText(text, { exact: false }).length).toBeGreaterThan(0)
+
+    // The totals follow the filters.
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Responsibility' }))
+    fireEvent.click(screen.getByRole('option', { name: 'By User' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/totals?') && String(input).includes('responsibility=ByUser'))).toBe(true))
+  })
+
+  it('leaves out the TOTAL row when no rows match', async () => {
+    mockReview({ rows: [] }); renderPage()
+    expect(await screen.findByText('No monthly bill rows match the selected filters.')).toBeTruthy()
+    expect(screen.queryByRole('row', { name: 'Totals of the filtered rows' })).toBeNull()
   })
 
   it('sends filters and sorting to the server and fetches rows 100 at a time', async () => {
