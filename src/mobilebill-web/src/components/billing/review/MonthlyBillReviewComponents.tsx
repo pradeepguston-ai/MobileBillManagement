@@ -1,4 +1,5 @@
 import { Alert, Box, Button, Card, CardContent, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, FormControl, FormControlLabel, InputLabel, ListItemText, MenuItem, Select, Stack, Table, TableBody, TableCell, TableFooter, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material'
+import type { SxProps, Theme } from '@mui/material/styles'
 import DownloadIcon from '@mui/icons-material/Download'
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf'
 import { useState, type FormEvent, type ReactNode } from 'react'
@@ -9,6 +10,7 @@ import { assessMonthlyBill, bulkAssessMonthlyBills, type AssessmentRequest, type
 import type { WorkflowCapabilities } from '../../../api/billWorkflowApi'
 import type { PagedResponse } from '../../../api/types'
 import { workflowStageLabel } from '../../../billing/workflowPresentation'
+import { brandGradients, tableColors } from '../../../theme/theme'
 import { formatCurrency, formatDateTime } from '../../../utils/formatters'
 import { ApprovalTimeline } from '../ApprovalTimeline'
 import { AuditTimeline } from '../AuditTimeline'
@@ -83,9 +85,57 @@ export function ReviewFilters({ filters, options, onChange, onExcessOnlyChange, 
   </FilterBar>
 }
 
+// Frozen columns: the checkbox, Mobile and Calling Name stay on the left when the table scrolls sideways. EPF and Name slide
+// under Mobile, then Calling Name locks in beside it. The checkbox and Mobile columns have fixed widths so the offsets are exact.
+const checkboxWidth = 56
+const mobileWidth = 130
+const callingNameLeft = checkboxWidth + mobileWidth
+const frozenLeft: Partial<Record<ReviewColumn['key'], number>> = { mobileNumber: checkboxWidth, callingName: callingNameLeft }
+const frozenWidth: Partial<Record<ReviewColumn['key'], number>> = { mobileNumber: mobileWidth }
+type SxFunction = Extract<SxProps<Theme>, (theme: Theme) => unknown>
+const layer = (color: string) => `linear-gradient(${color}, ${color})`
+// The page background behind the table, with an optional colour over it. Fixed to the screen like the page's own, so a frozen
+// cell shows exactly what a transparent cell shows. (The colour layers are solid, so fixing them changes nothing.)
+const overPage = (page: string, color?: string) => ({ backgroundImage: [...(color ? [layer(color)] : []), page].join(', '), backgroundAttachment: 'fixed' })
+type FrozenSurface = 'body' | 'head' | 'foot'
+// This table's header is white like the card (other tables keep the theme's grey header). A sortable heading is shaded on
+// hover over the white, so the header stays opaque above the rows scrolling beneath it.
+function headerCell(hoverable: boolean): SxFunction {
+  return theme => {
+    const palette = (theme.vars ?? theme).palette
+    return { backgroundColor: palette.background.paper, ...(hoverable ? { '&:hover': { backgroundColor: palette.background.paper, backgroundImage: layer(palette.action.hover) } } : {}) }
+  }
+}
+// Frozen cells must be opaque or the columns scrolling beneath show through, so each paints what the other cells show:
+// body rows the page background (plus the row's tint, or the hover colour), the header and the TOTAL row white.
+// Layers: body 1, header and footer 3 (above the other sticky header/footer cells at 2).
+function frozenCell(left: number, zIndex: number, surface: FrozenSurface, options: { width?: number; edge?: boolean; tint?: string } = {}): SxFunction {
+  return theme => {
+    const palette = (theme.vars ?? theme).palette
+    const background = surface === 'body'
+      ? {
+          backgroundColor: palette.background.default, ...overPage(brandGradients.page, options.tint),
+          ...theme.applyStyles('dark', overPage(brandGradients.pageDark, options.tint)),
+          'tr:hover > &': { backgroundColor: tableColors.rowHover.light, backgroundImage: 'none', ...theme.applyStyles('dark', overPage(brandGradients.pageDark, tableColors.rowHover.dark)) },
+        }
+      // Header cells already paint themselves white (headerCell).
+      : surface === 'head' ? {} : { backgroundColor: palette.background.paper }
+    return {
+      position: 'sticky', left, zIndex, ...background,
+      ...(options.width ? { boxSizing: 'border-box', width: options.width, minWidth: options.width, maxWidth: options.width, overflow: 'hidden', textOverflow: 'ellipsis' } : {}),
+      // A shadow rather than a border: collapsed table borders stay behind when a sticky cell moves.
+      ...(options.edge ? { boxShadow: `inset -1px 0 0 ${palette.divider}` } : {}),
+    }
+  }
+}
+function frozenColumnCell(key: ReviewColumn['key'], zIndex: number, surface: FrozenSurface, options: { tint?: string } = {}): SxFunction[] {
+  const left = frozenLeft[key]
+  return left === undefined ? [] : [frozenCell(left, zIndex, surface, { ...options, width: frozenWidth[key], edge: key === 'callingName' })]
+}
+
 export function ReviewTable({ rows, totals, loading, sort, direction, selectable, selectedIds, allOnPageSelected, onToggleRow, onToggleAllOnPage, onSort, onOpen }: { rows?: PagedResponse<ReviewRow>; totals?: ReviewTotals; loading: boolean; sort: string; direction: string; selectable: boolean; selectedIds: Set<string>; allOnPageSelected: boolean; onToggleRow: (id: string) => void; onToggleAllOnPage: () => void; onSort: (column: ReviewColumn) => void; onOpen: (row: ReviewRow) => void }) {
   const someOnPageSelected = !allOnPageSelected && (rows?.items.some(row => selectedIds.has(row.id)) ?? false)
-  return <Box aria-label="Monthly bill rows scroll area" sx={{ maxWidth: '100%', overflow: 'auto', maxHeight: 'calc(100vh - 220px)', minHeight: 240, border: 1, borderColor: 'divider', borderRadius: 2, opacity: loading ? 0.5 : 1, pointerEvents: loading ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={loading}><Table stickyHeader size="small" aria-label="Monthly bill review rows" sx={{ minWidth: 1900 }}><TableHead><TableRow><TableCell padding="checkbox"><Checkbox slotProps={{ input: { 'aria-label': 'Select all rows' } }} checked={allOnPageSelected} indeterminate={someOnPageSelected} disabled={!selectable || !rows?.items.length} onChange={onToggleAllOnPage} /></TableCell>{reviewColumns.map(column => <SortableHeaderCell key={column.key} label={column.label} sortable={Boolean(column.sortKey)} active={sort === column.sortKey} direction={direction === 'asc' ? 'asc' : 'desc'} onClick={() => onSort(column)} />)}</TableRow></TableHead><TableBody>{rows?.items.map(row => <ReviewTableRow key={row.id} row={row} selected={selectedIds.has(row.id)} selectable={selectable} onToggle={() => onToggleRow(row.id)} onOpen={() => onOpen(row)} />)}{!loading && rows?.items.length === 0 && <TableEmptyRow colSpan={reviewColumns.length + 1} message="No monthly bill rows match the selected filters." />}</TableBody>{totals && totals.count > 0 && <ReviewTotalsRow totals={totals} />}</Table></Box>
+  return <Box aria-label="Monthly bill rows scroll area" sx={{ maxWidth: '100%', overflow: 'auto', maxHeight: 'calc(100vh - 220px)', minHeight: 240, border: 1, borderColor: 'divider', borderRadius: 2, opacity: loading ? 0.5 : 1, pointerEvents: loading ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={loading}><Table stickyHeader size="small" aria-label="Monthly bill review rows" sx={{ minWidth: 1900 }}><TableHead><TableRow><TableCell padding="checkbox" sx={[headerCell(false), frozenCell(0, 3, 'head', { width: checkboxWidth })]}><Checkbox slotProps={{ input: { 'aria-label': 'Select all rows' } }} checked={allOnPageSelected} indeterminate={someOnPageSelected} disabled={!selectable || !rows?.items.length} onChange={onToggleAllOnPage} /></TableCell>{reviewColumns.map(column => <SortableHeaderCell key={column.key} label={column.label} sortable={Boolean(column.sortKey)} active={sort === column.sortKey} direction={direction === 'asc' ? 'asc' : 'desc'} onClick={() => onSort(column)} sx={[headerCell(Boolean(column.sortKey)), ...frozenColumnCell(column.key, 3, 'head')]} />)}</TableRow></TableHead><TableBody>{rows?.items.map(row => <ReviewTableRow key={row.id} row={row} selected={selectedIds.has(row.id)} selectable={selectable} onToggle={() => onToggleRow(row.id)} onOpen={() => onOpen(row)} />)}{!loading && rows?.items.length === 0 && <TableEmptyRow colSpan={reviewColumns.length + 1} message="No monthly bill rows match the selected filters." />}</TableBody>{totals && totals.count > 0 && <ReviewTotalsRow totals={totals} />}</Table></Box>
 }
 
 // The TOTAL row, pinned to the bottom of the scroll area. The server adds up every row matching the filters; the cells
@@ -93,10 +143,15 @@ export function ReviewTable({ rows, totals, loading, sort, direction, selectable
 const totalColumns: Partial<Record<ReviewColumn['key'], keyof ReviewTotals>> = { creditLimit: 'creditLimit', monthlyRental: 'monthlyRental', actualBill: 'actualBill', variance: 'variance', calculatedExcess: 'calculatedExcess' }
 function ReviewTotalsRow({ totals }: { totals: ReviewTotals }) {
   const firstTotal = reviewColumns.findIndex(column => column.key === 'creditLimit')
+  const callingName = reviewColumns.findIndex(column => column.key === 'callingName')
   const cell = { position: 'sticky', bottom: 0, zIndex: 2, bgcolor: 'background.paper', borderTop: 2, borderTopColor: 'divider', borderBottom: 0, color: 'text.primary', fontSize: '0.875rem', fontWeight: 700, whiteSpace: 'nowrap' } as const
   const scope = totals.count === totals.batchCount ? `All ${totals.count.toLocaleString()} numbers` : `${totals.count.toLocaleString()} of ${totals.batchCount.toLocaleString()} numbers`
+  // "TOTAL" sits under the frozen checkbox and Mobile columns and the count under the frozen Calling Name, so both stay in view.
   return <TableFooter><TableRow aria-label="Totals of the filtered rows">
-    <TableCell colSpan={firstTotal + 1} sx={cell}>TOTAL <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>{scope}</Typography></TableCell>
+    <TableCell colSpan={2} sx={[cell, frozenCell(0, 3, 'foot')]}>TOTAL</TableCell>
+    <TableCell colSpan={callingName - 1} sx={cell} />
+    <TableCell sx={[cell, frozenCell(callingNameLeft, 3, 'foot', { edge: true })]}><Typography component="span" variant="body2" color="text.secondary">{scope}</Typography></TableCell>
+    <TableCell colSpan={firstTotal - callingName - 1} sx={cell} />
     {reviewColumns.slice(firstTotal).map(column => {
       const key = totalColumns[column.key]
       if (key) return <TableCell key={column.key} sx={{ ...cell, ...(column.key === 'calculatedExcess' && totals.calculatedExcess > 0 ? { color: 'warning.main' } : {}) }}>{formatCurrency(totals[key])}</TableCell>
@@ -128,10 +183,11 @@ function ReviewTableRow({ row, selected, selectable, onToggle, onOpen }: { row: 
   // The calling name heads the popup (without one, the displayed name), then the factory code and department.
   const organisation = [row.factoryCode?.trim() || row.factory, row.department].filter(Boolean).join(' - ')
   const deductionPopup = <><div style={{ fontWeight: 700 }}>{row.callingName?.trim() || displayName(row)}</div>{organisation && <div>{organisation}</div>}<div>Deduction: {formatCurrency(row.calculatedExcess)}</div><div>Deduction Status: {displayResponsibility(row.responsibility ?? undefined)}</div></>
+  const tint = row.calculatedExcess > 0 ? 'rgba(255, 201, 40, 0.22)' : row.hasException ? 'rgba(237, 108, 2, 0.08)' : undefined
   return <Tooltip title={deductionPopup} followCursor describeChild open={hovering && !deductionPopupBlocked && row.calculatedExcess > 0} disableHoverListener disableFocusListener disableTouchListener>
-    <TableRow hover onClick={onOpen} onMouseEnter={() => setHovering(true)} onMouseLeave={() => { setHovering(false); setDeductionPopupBlocked(false) }} sx={{ cursor: 'pointer', bgcolor: row.calculatedExcess > 0 ? 'rgba(255, 201, 40, 0.22)' : row.hasException ? 'rgba(237, 108, 2, 0.08)' : undefined }}>
-      <TableCell padding="checkbox" onClick={event => event.stopPropagation()} sx={{ borderLeft: '4px solid', borderLeftColor: row.hasException ? 'warning.main' : row.calculatedExcess > 0 ? '#F39A18' : 'transparent' }}><Checkbox slotProps={{ input: { 'aria-label': `Select ${row.mobileNumber}` } }} checked={selected} disabled={!selectable} onChange={onToggle} /></TableCell>
-      {reviewColumns.map(column => <TableCell key={column.key} sx={{ whiteSpace: 'nowrap', ...(truncatedColumnWidths[column.key] ? { width: truncatedColumnWidths[column.key], maxWidth: truncatedColumnWidths[column.key] } : {}), ...(column.key === 'employeeName' ? { width: '1%' } : {}), ...(column.key === 'calculatedExcess' && row.calculatedExcess > 0 ? { fontWeight: 700, color: 'warning.main' } : {}) }}>{column.key === 'finalDeduction' ? <FinalDeductionCell row={row} /> : moneyColumns.has(column.key) ? formatCurrency(row[column.key] as number) : column.key === 'responsibility' ? row.responsibility ?? 'Unassessed' : column.key === 'employeeName' ? displayName(row) : truncatedColumnWidths[column.key] ? <TruncatedCell text={row[column.key] as string | null} width={truncatedColumnWidths[column.key]!} onHoverChange={setDeductionPopupBlocked} /> : String(row[column.key] ?? '—')}</TableCell>)}
+    <TableRow hover onClick={onOpen} onMouseEnter={() => setHovering(true)} onMouseLeave={() => { setHovering(false); setDeductionPopupBlocked(false) }} sx={{ cursor: 'pointer', bgcolor: tint }}>
+      <TableCell padding="checkbox" onClick={event => event.stopPropagation()} sx={[{ borderLeft: '4px solid', borderLeftColor: row.hasException ? 'warning.main' : row.calculatedExcess > 0 ? '#F39A18' : 'transparent' }, frozenCell(0, 1, 'body', { width: checkboxWidth, tint })]}><Checkbox slotProps={{ input: { 'aria-label': `Select ${row.mobileNumber}` } }} checked={selected} disabled={!selectable} onChange={onToggle} /></TableCell>
+      {reviewColumns.map(column => <TableCell key={column.key} sx={[{ whiteSpace: 'nowrap', ...(truncatedColumnWidths[column.key] ? { width: truncatedColumnWidths[column.key], maxWidth: truncatedColumnWidths[column.key] } : {}), ...(column.key === 'employeeName' ? { width: '1%' } : {}), ...(column.key === 'calculatedExcess' && row.calculatedExcess > 0 ? { fontWeight: 700, color: 'warning.main' } : {}) }, ...frozenColumnCell(column.key, 1, 'body', { tint })]}>{column.key === 'finalDeduction' ? <FinalDeductionCell row={row} /> : moneyColumns.has(column.key) ? formatCurrency(row[column.key] as number) : column.key === 'responsibility' ? row.responsibility ?? 'Unassessed' : column.key === 'employeeName' ? displayName(row) : truncatedColumnWidths[column.key] ? <TruncatedCell text={row[column.key] as string | null} width={truncatedColumnWidths[column.key]!} onHoverChange={setDeductionPopupBlocked} /> : String(row[column.key] ?? '—')}</TableCell>)}
     </TableRow>
   </Tooltip>
 }

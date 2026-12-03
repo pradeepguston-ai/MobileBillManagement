@@ -1,12 +1,13 @@
 import { Box, TableCell, TableRow } from '@mui/material'
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward'
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
+import type { SxProps, Theme } from '@mui/material/styles'
 import type { ReactNode } from 'react'
 
-export function SortableHeaderCell({ label, active, direction, onClick, sortable = true }: { label: ReactNode; active?: boolean; direction?: 'asc' | 'desc'; onClick?: () => void; sortable?: boolean }) {
+export function SortableHeaderCell({ label, active, direction, onClick, sortable = true, sx }: { label: ReactNode; active?: boolean; direction?: 'asc' | 'desc'; onClick?: () => void; sortable?: boolean; sx?: SxProps<Theme> }) {
   return <TableCell
     onClick={sortable ? onClick : undefined}
-    sx={{ cursor: sortable ? 'pointer' : 'default', whiteSpace: 'nowrap', userSelect: 'none', ...(sortable ? { '&:hover': { bgcolor: 'action.hover' } } : {}) }}
+    sx={[{ cursor: sortable ? 'pointer' : 'default', whiteSpace: 'nowrap', userSelect: 'none', ...(sortable ? { '&:hover': { bgcolor: 'action.hover' } } : {}) }, ...(Array.isArray(sx) ? sx : [sx])]}
   >
     <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
       {label}

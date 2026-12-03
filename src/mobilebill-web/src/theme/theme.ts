@@ -47,7 +47,13 @@ export const brandGradients = {
   ].join(', '),
 }
 
-const cardShadow = '0 1px 3px rgba(15,23,42,0.10), 0 6px 18px rgba(15,23,42,0.05)'
+// Table header and hovered-row colours (light, dark); frozen table columns paint the same ones.
+export const tableColors = {
+  head: { light: '#F6F7FB', dark: '#20212E' },
+  rowHover: { light: '#F8FAFF', dark: 'rgba(255,255,255,0.05)' },
+}
+
+const cardShadow ='0 1px 3px rgba(15,23,42,0.10), 0 6px 18px rgba(15,23,42,0.05)'
 const dialogShadow = '0 4px 6px rgba(16,24,40,0.08), 0 12px 24px rgba(16,24,40,0.14)'
 
 export const theme = createTheme({
@@ -159,14 +165,14 @@ export const theme = createTheme({
     },
     MuiTableCell: {
       styleOverrides: {
-        head: ({ theme }) => ({ fontWeight: 700, color: '#11284B', backgroundColor: '#F6F7FB', ...theme.applyStyles('dark', { color: '#E6E8F2', backgroundColor: '#20212E' }) }),
+        head: ({ theme }) => ({ fontWeight: 700, color: '#11284B', backgroundColor: tableColors.head.light, ...theme.applyStyles('dark', { color: '#E6E8F2', backgroundColor: tableColors.head.dark }) }),
       },
     },
     MuiTableRow: {
       styleOverrides: {
         root: ({ theme }) => ({
-          '&.MuiTableRow-hover:hover': { backgroundColor: '#F8FAFF' },
-          ...theme.applyStyles('dark', { '&.MuiTableRow-hover:hover': { backgroundColor: 'rgba(255,255,255,0.05)' } }),
+          '&.MuiTableRow-hover:hover': { backgroundColor: tableColors.rowHover.light },
+          ...theme.applyStyles('dark', { '&.MuiTableRow-hover:hover': { backgroundColor: tableColors.rowHover.dark } }),
         }),
       },
     },
